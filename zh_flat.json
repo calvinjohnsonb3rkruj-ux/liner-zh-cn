@@ -98,7 +98,7 @@
   "common.create_empty_playlist": "创建一个全新的空歌单",
   "common.playlist_name": "歌单名称",
   "common.import_playlist": "导入歌单",
-  "common.import_playlist_description": "从 Spotify 或 YouTube 导入已有歌单",
+  "common.import_playlist_description": "从 Spotify、YouTube、网易云音乐或 QQ 音乐导入已有歌单",
   "common.paste_link_placeholder": "粘贴链接…",
   "common.magic_link": "魔法链接",
   "common.magic_link_description": "粘贴任意流媒体链接——歌曲、专辑、歌单或艺术家——我们会自动为你打开或添加。",

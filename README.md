@@ -31,6 +31,7 @@
   <a href="#工作原理">工作原理</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#歌词增强可选">歌词增强</a> ·
+  <a href="#歌单导入增强可选">歌单导入</a> ·
   <a href="#文件说明">文件说明</a> ·
   <a href="#注意事项">注意事项</a> ·
   <a href="#常见问题">常见问题</a> ·
@@ -48,6 +49,7 @@
 - 🔁 **一键装 / 还原** — `install.bat` 与 `restore.bat` 成对提供，随时切回原版
 - 🌐 **语言可切换** — 汉化后仍可在「设置 → 语言」中切回官方 11 种语言
 - 🎵 **歌词增强（可选）** — 官方没有歌词的中文歌，自动回退查询网易云音乐 / LRCLIB，沿用原有缓存与滚动同步
+- 📥 **歌单导入增强（可选）** — 粘贴网易云音乐 / QQ 音乐歌单链接即可导入，自动匹配 Liner 曲库并创建歌单
 - 🛡️ **失效可感知** — Liner 更新导致锚点变化时，脚本会明确报错，而不是静默产出坏包
 
 ## 工作原理
@@ -136,6 +138,37 @@ npx @electron/asar pack ./app_extracted app.asar
 > [!NOTE]
 > 歌词补丁同时修改了渲染层（`dist/assets/ui-*.js` 中的 `streamLyrics`）与主进程（`dist-electron/main.js` 的 CORS 白名单），需要能访问 `music.163.com` 和 `lrclib.net`。
 
+## 歌单导入增强（可选）
+
+Liner 自带的「导入歌单」只支持 Spotify、YouTube、SoundCloud、Deezer、Apple Music。`playlist/` 把 **网易云音乐** 和 **QQ 音乐** 的歌单也接入了同一条导入管线：解析链接 → 拉取歌单曲目 → 走 Liner 原有的曲库匹配 / 审核 / 建歌单流程。
+
+支持的链接：
+
+| 来源 | 示例 |
+| --- | --- |
+| 网易云音乐 | `https://music.163.com/#/playlist?id=123456`、`https://music.163.com/playlist?id=123456`、`https://y.music.163.com/m/playlist?id=123456` |
+| QQ 音乐 | `https://y.qq.com/n/ryqq/playlist/123456789`、`https://i.y.qq.com/n2/m/share/details/taoge.html?id=123456789` |
+
+- 可以直接粘贴**整段分享文案**，脚本会自动提取其中的链接
+- 歌单曲目会按原有流程逐首到 Liner 曲库中匹配（与官方导入一致）；匹配不到的会进入审核界面由你手动确认
+- 歌单必须为**公开**歌单；私密歌单无法读取
+
+### 使用方式（在汉化包基础上叠加，可与歌词增强一起）
+
+```powershell
+# ⑥ 注入歌单导入（网易云音乐 / QQ 音乐）
+node playlist/playlist_inject.js ./app_extracted
+
+# ⑦ 重新打包为 app.asar
+npx @electron/asar pack ./app_extracted app.asar
+```
+
+然后使用 `playlist/` 目录下的 <kbd>install.bat</kbd> 安装（或沿用 `lyrics/install.bat`，效果相同），想撤销时运行对应的 `restore.bat`。
+
+> [!NOTE]
+> 歌单导入补丁会修改渲染层的导入管线（`dist/assets/ui-*.js` 中的 `Rq` / `Nq` / `fY`）、主进程 CORS 白名单与请求头（`c.y.qq.com` 需要注入 `Referer: https://y.qq.com/`），并更新「导入歌单」说明文案；需要能访问 `music.163.com` 和 `c.y.qq.com`。
+> 短链接（如 `163cn.tv`）暂不支持，请使用歌单页面链接。
+
 ## 文件说明
 
 | 文件 | 说明 |
@@ -148,6 +181,10 @@ npx @electron/asar pack ./app_extracted app.asar
 | `lyrics/lyrics_fallback_src.js` | 歌词回退实现源码（会被注入到渲染层 bundle） |
 | `lyrics/install.bat` | 含歌词增强的 `app.asar` 安装脚本 |
 | `lyrics/restore.bat` | 含歌词增强的 `app.asar` 还原脚本 |
+| `playlist/playlist_inject.js` | 歌单导入注入脚本：让导入管线支持网易云音乐、QQ 音乐歌单链接 |
+| `playlist/playlist_import_src.js` | 网易云 / QQ 音乐歌单解析实现（会被注入到渲染层 bundle） |
+| `playlist/install.bat` | 含歌单导入的 `app.asar` 安装脚本 |
+| `playlist/restore.bat` | 含歌单导入的 `app.asar` 还原脚本 |
 | `assets/` | README 用的横幅与流程图（自适应深 / 浅色） |
 
 ## 注意事项
@@ -209,6 +246,16 @@ Liner 更新会覆盖 `app.asar`，需要重新执行「三步生成汉化包」
 - 轻微错位：用 Liner 的歌词偏移（提前 / 延后）手动校准
 - 提高命中率：保持歌曲标签里带有 `(Live)`、`演唱会` 等后缀
 - 实在对不上：换录音室版本
+
+</details>
+
+<details>
+<summary><strong>导入网易云 / QQ 音乐歌单失败或匹配不到歌？</strong></summary>
+
+- 歌单必须是**公开**歌单，链接需包含歌单 ID（`163cn.tv` 等短链接暂不支持）
+- 曲目会到 Liner 曲库（YouTube Music）中逐首匹配，曲库没有的歌曲会进入审核界面，可手动确认或跳过
+- 若提示无法连接：确认网络能访问 `music.163.com`、`c.y.qq.com`
+- 需要先登录 Liner 账号（导入的歌单会保存到你的 Liner 账号下）
 
 </details>
 
