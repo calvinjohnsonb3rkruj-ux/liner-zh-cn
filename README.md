@@ -30,6 +30,7 @@
   <a href="#特性">特性</a> ·
   <a href="#工作原理">工作原理</a> ·
   <a href="#快速开始">快速开始</a> ·
+  <a href="#歌词增强可选">歌词增强</a> ·
   <a href="#文件说明">文件说明</a> ·
   <a href="#注意事项">注意事项</a> ·
   <a href="#常见问题">常见问题</a> ·
@@ -46,6 +47,7 @@
 - 🧩 **只改语言层** — 仅新增 `zh` 语言包与语言选项，不触碰播放等核心逻辑
 - 🔁 **一键装 / 还原** — `install.bat` 与 `restore.bat` 成对提供，随时切回原版
 - 🌐 **语言可切换** — 汉化后仍可在「设置 → 语言」中切回官方 11 种语言
+- 🎵 **歌词增强（可选）** — 官方没有歌词的中文歌，自动回退查询网易云音乐 / LRCLIB，沿用原有缓存与滚动同步
 - 🛡️ **失效可感知** — Liner 更新导致锚点变化时，脚本会明确报错，而不是静默产出坏包
 
 ## 工作原理
@@ -105,6 +107,31 @@ npx @electron/asar pack ./app_extracted app.asar
 
 想还原时，把 `app.asar.backup` 放在脚本目录，双击 <kbd>restore.bat</kbd> 即可。
 
+## 歌词增强（可选）
+
+Liner 的歌词来自官方后端聚合的若干歌词源，部分中文歌曲会返回「暂无歌词」。`lyrics/` 提供了歌词回退补丁：当官方返回 `not_found`（或请求失败）时，依次查询 **网易云音乐**（中文曲库最全）和 **LRCLIB**（开放歌词库），把命中的 LRC 作为候选源并入 Liner 原有歌词管线——滚动同步、缓存、候选切换都保持不变。
+
+- 官方有歌词时完全不受影响；纯音乐（instrumental）不会被误查
+- 按歌名 / 歌手 / 时长做相似度匹配，尽量避免配错歌词
+- 回退结果会写入 Liner 本地歌词缓存，无需重复请求
+
+### 使用方式（在汉化包基础上叠加）
+
+完成上面的「三步生成汉化包」后，对同一个 `./app_extracted` 再执行：
+
+```powershell
+# ④ 注入歌词回退（网易云音乐 + LRCLIB）
+node lyrics/lyrics_inject.js ./app_extracted
+
+# ⑤ 重新打包为 app.asar
+npx @electron/asar pack ./app_extracted app.asar
+```
+
+然后使用 `lyrics/` 目录下的 <kbd>install.bat</kbd> 安装（会请求管理员权限，并自动把当前 `app.asar` 备份为同目录的 `app.asar.backup`），想撤销时运行 `lyrics/restore.bat`。
+
+> [!NOTE]
+> 歌词补丁同时修改了渲染层（`dist/assets/ui-*.js` 中的 `streamLyrics`）与主进程（`dist-electron/main.js` 的 CORS 白名单），需要能访问 `music.163.com` 和 `lrclib.net`。
+
 ## 文件说明
 
 | 文件 | 说明 |
@@ -113,6 +140,10 @@ npx @electron/asar pack ./app_extracted app.asar
 | `inject.js` | 汉化注入脚本，自动定位翻译数据所在的 bundle 并注入中文 |
 | `install.bat` | 一键安装脚本（需管理员权限，用于替换 `app.asar`） |
 | `restore.bat` | 还原脚本，恢复为汉化前的原始 `app.asar` |
+| `lyrics/lyrics_inject.js` | 歌词回退注入脚本：官方无歌词时回退查询网易云音乐、LRCLIB |
+| `lyrics/lyrics_fallback_src.js` | 歌词回退实现源码（会被注入到渲染层 bundle） |
+| `lyrics/install.bat` | 含歌词增强的 `app.asar` 安装脚本 |
+| `lyrics/restore.bat` | 含歌词增强的 `app.asar` 还原脚本 |
 | `assets/` | README 用的横幅与流程图（自适应深 / 浅色） |
 
 ## 注意事项
@@ -154,6 +185,13 @@ Liner 更新会覆盖 `app.asar`，需要重新执行「三步生成汉化包」
 <summary><strong>需要联网吗？</strong></summary>
 
 只有首次运行 `npx @electron/asar` 需要联网下载工具；注入与打包本身都在本地完成。
+
+</details>
+
+<details>
+<summary><strong>打了歌词补丁，某首歌还是没有歌词？</strong></summary>
+
+歌词回退只在官方返回「无歌词」时触发，并按歌名 / 歌手 / 时长匹配网易云音乐与 LRCLIB。若仍缺失，可能是歌曲标签（标题、歌手）不规范导致匹配失败，先检查歌曲元数据；也可能是两个源都没有收录，欢迎带上「歌名 + 歌手」提交 [Issue](https://github.com/calvinjohnsonb3rkruj-ux/liner-zh-cn/issues)。
 
 </details>
 
