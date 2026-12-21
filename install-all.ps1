@@ -162,33 +162,27 @@ function Resolve-CapsulePackage([string]$explicitZip, [string]$workDir) {
         return $besideZip
     }
 
-    Write-Host "正在查询 $ReleaseRepo 最新 Release..."
+    Write-Host "正在从 $ReleaseRepo 最新 Release 下载 $CapsuleZipName ..."
     $headers = @{ 'User-Agent' = 'liner-zh-cn-installer' }
-    $apiUrl = "https://api.github.com/repos/$ReleaseRepo/releases/latest"
-    try {
-        $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 20
-    } catch {
-        throw "无法从 GitHub 获取最新 Release（$($_.Exception.Message)）。可手动下载 $CapsuleZipName 放到脚本同目录后重试，或传入 -DownloadProxy 参数。"
-    }
-
-    $zipAsset = $release.assets | Where-Object { $_.name -ieq $CapsuleZipName } | Select-Object -First 1
-    $sumsAsset = $release.assets | Where-Object { $_.name -ieq 'SHA256SUMS.txt' } | Select-Object -First 1
-    if (-not $zipAsset) {
-        throw "最新 Release ($($release.tag_name)) 中未包含 $CapsuleZipName"
-    }
+    $zipDirectUrl = "https://github.com/$ReleaseRepo/releases/latest/download/$CapsuleZipName"
+    $sumsDirectUrl = "https://github.com/$ReleaseRepo/releases/latest/download/SHA256SUMS.txt"
 
     $zipOut = Join-Path $workDir $CapsuleZipName
-    $zipUrl = Apply-DownloadProxy $zipAsset.browser_download_url $DownloadProxy
-    Write-Host "正在下载 $($release.tag_name) / $CapsuleZipName ..."
-    Invoke-WebRequest -Uri $zipUrl -OutFile $zipOut -Headers $headers -UseBasicParsing
+    $zipUrl = Apply-DownloadProxy $zipDirectUrl $DownloadProxy
+    try {
+        Invoke-WebRequest -Uri $zipUrl -OutFile $zipOut -Headers $headers -UseBasicParsing
+    } catch {
+        throw "下载 $CapsuleZipName 失败（$($_.Exception.Message)）。可手动从 https://github.com/$ReleaseRepo/releases/latest 下载放到脚本同目录后重试，或传入 -DownloadProxy 参数。"
+    }
 
-    if ($sumsAsset) {
-        $sumsOut = Join-Path $workDir 'SHA256SUMS.txt'
-        $sumsUrl = Apply-DownloadProxy $sumsAsset.browser_download_url $DownloadProxy
+    $sumsOut = Join-Path $workDir 'SHA256SUMS.txt'
+    $sumsUrl = Apply-DownloadProxy $sumsDirectUrl $DownloadProxy
+    try {
         Invoke-WebRequest -Uri $sumsUrl -OutFile $sumsOut -Headers $headers -UseBasicParsing
         [void](Verify-ZipSha256 $zipOut $sumsOut $CapsuleZipName)
-    } else {
-        Write-Host '[警告] Release 未附带 SHA256SUMS.txt，跳过哈希校验。' -ForegroundColor Yellow
+    } catch {
+        if ($_.Exception.Message -match 'SHA-256 校验失败') { throw }
+        Write-Host "[警告] 无法下载 SHA256SUMS.txt（$($_.Exception.Message)），已跳过哈希校验。" -ForegroundColor Yellow
     }
     return $zipOut
 }
