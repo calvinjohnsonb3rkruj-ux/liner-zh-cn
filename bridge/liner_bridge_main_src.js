@@ -1,17 +1,215 @@
+// === LINER_BRIDGE_MAIN_START ===
 import __linerBridgeHttp from "node:http";
 import __linerBridgeCrypto from "node:crypto";
-// ===== Liner 本地桥接接口 for Melos（绑定 127.0.0.1，随机 token） =====
+import __linerBridgeCp from "node:child_process";
+// ===== Liner 本地桥接 + 内置任务栏胶囊伴生管理（v2，仅 127.0.0.1 + 随机 token） =====
 // 只读：GET /health、GET /state（当前曲目、播放状态、进度、歌词含逐字时间轴）
 // 播控：POST /control（转发为 overlay:action 到主窗口渲染层，与 Liner 原悬浮窗同一通路）
-// 同时关闭 Liner 自带的桌面悬浮窗：由 Melos 任务栏胶囊 / 桌面卡片取代
+// 内置胶囊：当 resources/capsule/AFMediaBar.exe 存在且开启时，随 Liner 自动拉起/退出，并仅在胶囊活跃时隐藏原悬浮窗
 (function () {
   try {
     var PORTS = [23331, 23332, 23333, 23334, 23335];
     var MAX_BODY = 8192;
+    var EXTERNAL_POLL_GRACE_MS = 5000;
+    var CRASH_WINDOW_MS = 60000;
+    var CRASH_BACKOFFS_MS = [2000, 5000, 10000];
     var latest = null;
     var latestSender = null;
     var token = __linerBridgeCrypto.randomBytes(24).toString("hex");
+    var chosenPort = 0;
     var tokenFile = null;
+    var lastStatePollAt = 0;
+
+    var userDataDir = I.getPath("userData");
+    var settingsFile = K.join(userDataDir, "liner-capsule-settings.json");
+    var overlaySettingsFile = K.join(userDataDir, "overlay-settings.json");
+    var capsuleDataDir = K.join(userDataDir, "capsule-data");
+    var capsuleExe = K.join(process.resourcesPath || "", "capsule", "AFMediaBar.exe");
+
+    function isCapsuleInstalled() {
+      try { return !!(capsuleExe && U.existsSync(capsuleExe)); } catch (e) { return false; }
+    }
+
+    function readCapsuleEnabled() {
+      try {
+        if (!U.existsSync(settingsFile)) return true;
+        var parsed = JSON.parse(U.readFileSync(settingsFile, "utf8"));
+        if (parsed && typeof parsed.enabled === "boolean") return parsed.enabled;
+      } catch (e) {}
+      return true;
+    }
+
+    function saveCapsuleEnabled(enabled) {
+      try {
+        U.writeFileSync(settingsFile, JSON.stringify({ enabled: !!enabled, updatedAt: new Date().toISOString() }, null, 2), "utf8");
+      } catch (e) {
+        console.error("[liner-bridge] save capsule settings failed:", e && e.message);
+      }
+    }
+
+    var capsuleEnabled = readCapsuleEnabled();
+    var capsuleChild = null;
+    var stoppingIntentionally = false;
+    var quitting = false;
+    var cleanedUp = false;
+    var restartTimer = null;
+    var pendingOpenSettings = false;
+    var pendingOpenTimer = null;
+    var crashTimestamps = [];
+    var overlaySuppressed = false;
+
+    function flushPendingOpenSettings() {
+      if (!pendingOpenSettings || !capsuleChild) return;
+      try {
+        if (capsuleChild.stdin && !capsuleChild.stdin.destroyed && capsuleChild.stdin.writable) {
+          capsuleChild.stdin.write("open-settings\n");
+          pendingOpenSettings = false;
+          if (pendingOpenTimer) { clearTimeout(pendingOpenTimer); pendingOpenTimer = null; }
+        }
+      } catch (e) {}
+    }
+
+    // ---- 仅在内置胶囊运行或外部 Melos 活跃轮询时抑制 Liner 原悬浮窗；关闭胶囊后自动恢复原悬浮窗 ----
+    function restoreOriginalOverlay() {
+      try {
+        if (typeof $C === "undefined" || !$C) return;
+        var saved = null;
+        try {
+          if (U.existsSync(overlaySettingsFile)) saved = JSON.parse(U.readFileSync(overlaySettingsFile, "utf8"));
+        } catch (e) {}
+        if (saved && typeof saved === "object") {
+          if (typeof saved.enabled === "boolean") $C.enabled = saved.enabled;
+          if (typeof saved.autoShowOnMinimize === "boolean") $C.autoShowOnMinimize = saved.autoShowOnMinimize;
+        }
+        if ($C.enabled && typeof $C.registerShortcut === "function") {
+          try { $C.registerShortcut(); } catch (e) {}
+        }
+      } catch (e) {}
+    }
+
+    function syncOverlaySuppression() {
+      try {
+        if (typeof $C === "undefined" || !$C) return;
+        var externalActive = lastStatePollAt > 0 && (Date.now() - lastStatePollAt) < EXTERNAL_POLL_GRACE_MS;
+        var shouldSuppress = !!(capsuleChild || externalActive);
+        if (shouldSuppress) {
+          if ($C.enabled !== false) $C.enabled = false;
+          if ($C.autoShowOnMinimize !== false) $C.autoShowOnMinimize = false;
+          try {
+            if ($C.overlayWindow && !$C.overlayWindow.isDestroyed() && $C.overlayWindow.isVisible()) $C.closeOverlay();
+          } catch (e) {}
+          if (!overlaySuppressed && typeof $C.unregisterShortcut === "function") {
+            try { $C.unregisterShortcut(); } catch (e) {}
+          }
+          overlaySuppressed = true;
+        } else if (overlaySuppressed) {
+          overlaySuppressed = false;
+          restoreOriginalOverlay();
+        }
+      } catch (e) {}
+    }
+
+    function startCapsule() {
+      if (quitting || !capsuleEnabled || !isCapsuleInstalled() || capsuleChild || !chosenPort) return;
+      if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+      stoppingIntentionally = false;
+      var args = ["--liner-embedded", "--parent-pid", String(process.pid)];
+      if (tokenFile) args.push("--bridge-file", tokenFile);
+      var env = Object.assign({}, process.env, {
+        AFMEDIABAR_DATA_DIR: capsuleDataDir,
+        LINER_BRIDGE_PORT: String(chosenPort),
+        LINER_BRIDGE_TOKEN: token
+      });
+      try {
+        var child = __linerBridgeCp.spawn(capsuleExe, args, {
+          cwd: K.dirname(capsuleExe),
+          env: env,
+          stdio: ["pipe", "ignore", "ignore"],
+          windowsHide: true
+        });
+        capsuleChild = child;
+        console.log("[liner-bridge] started embedded capsule (pid=" + child.pid + ")");
+        syncOverlaySuppression();
+        child.on("error", function (err) {
+          console.error("[liner-bridge] embedded capsule spawn error:", err && err.message);
+          if (capsuleChild === child) capsuleChild = null;
+          syncOverlaySuppression();
+        });
+        child.on("exit", function (code, signal) {
+          if (capsuleChild === child) capsuleChild = null;
+          var intentional = stoppingIntentionally || quitting;
+          stoppingIntentionally = false;
+          syncOverlaySuppression();
+          console.log("[liner-bridge] embedded capsule exited (code=" + code + ", signal=" + signal + ", intentional=" + intentional + ")");
+          if (!intentional && capsuleEnabled && code !== 0 && code !== null) {
+            var now = Date.now();
+            crashTimestamps = crashTimestamps.filter(function (ts) { return now - ts < CRASH_WINDOW_MS; });
+            if (crashTimestamps.length < CRASH_BACKOFFS_MS.length) {
+              var delay = CRASH_BACKOFFS_MS[crashTimestamps.length];
+              crashTimestamps.push(now);
+              console.warn("[liner-bridge] scheduling embedded capsule restart in " + delay + "ms");
+              restartTimer = setTimeout(function () { restartTimer = null; startCapsule(); }, delay);
+            } else {
+              console.error("[liner-bridge] embedded capsule crashed too many times in 60s; giving up auto-restart");
+            }
+          }
+        });
+        if (pendingOpenSettings) {
+          if (pendingOpenTimer) clearTimeout(pendingOpenTimer);
+          pendingOpenTimer = setTimeout(function () { pendingOpenTimer = null; flushPendingOpenSettings(); }, 1200);
+        }
+      } catch (e) {
+        console.error("[liner-bridge] failed to launch embedded capsule:", e && e.message);
+      }
+    }
+
+    function stopCapsule() {
+      if (restartTimer) { clearTimeout(restartTimer); restartTimer = null; }
+      if (pendingOpenTimer) { clearTimeout(pendingOpenTimer); pendingOpenTimer = null; }
+      pendingOpenSettings = false;
+      var child = capsuleChild;
+      if (!child) {
+        syncOverlaySuppression();
+        return;
+      }
+      stoppingIntentionally = true;
+      try {
+        if (child.stdin && !child.stdin.destroyed && child.stdin.writable) {
+          child.stdin.write("quit\n");
+          child.stdin.end();
+        }
+      } catch (e) {}
+      setTimeout(function () {
+        try { if (capsuleChild === child && !child.killed) child.kill(); } catch (e) {}
+      }, 2500);
+    }
+
+    function openCapsuleSettings() {
+      if (!isCapsuleInstalled()) return false;
+      if (capsuleChild && capsuleChild.stdin && !capsuleChild.stdin.destroyed && capsuleChild.stdin.writable) {
+        try {
+          capsuleChild.stdin.write("open-settings\n");
+          return true;
+        } catch (e) {}
+      }
+      if (capsuleEnabled) {
+        pendingOpenSettings = true;
+        startCapsule();
+        return true;
+      }
+      return false;
+    }
+
+    function getCapsuleState() {
+      var externalConnected = !capsuleChild && lastStatePollAt > 0 && (Date.now() - lastStatePollAt) < EXTERNAL_POLL_GRACE_MS;
+      return {
+        installed: isCapsuleInstalled(),
+        enabled: !!capsuleEnabled,
+        running: !!capsuleChild,
+        externalConnected: externalConnected
+      };
+    }
+
     R.on("liner-bridge:state", function (e, t) {
       if (t && typeof t === "object") {
         latest = t;
@@ -19,21 +217,28 @@ import __linerBridgeCrypto from "node:crypto";
       }
     });
 
-    // ---- 关闭 Liner 原桌面悬浮窗（Melos 取代） ----
-    // $C 是 main.js 模块级变量，持有 Liner 的悬浮窗控制器（class Ua 实例）。
-    // 强制关闭 enabled / autoShowOnMinimize，并关掉已经显示的悬浮窗；若用户在 Liner 设置里重新打开，1.5 秒内会再次关闭。
-    function disableLinerOverlay() {
-      try {
-        if (typeof $C === "undefined" || !$C) return;
-        if ($C.enabled !== false) $C.enabled = false;
-        if ($C.autoShowOnMinimize !== false) $C.autoShowOnMinimize = false;
-        try {
-          if ($C.overlayWindow && !$C.overlayWindow.isDestroyed() && $C.overlayWindow.isVisible()) $C.closeOverlay();
-        } catch (e) {}
-      } catch (e) {}
+    if (typeof R.handle === "function") {
+      R.handle("liner-capsule:get-state", function () {
+        return getCapsuleState();
+      });
+      R.handle("liner-capsule:set-enabled", function (e, next) {
+        capsuleEnabled = !!next;
+        saveCapsuleEnabled(capsuleEnabled);
+        if (capsuleEnabled) {
+          crashTimestamps = [];
+          startCapsule();
+        } else {
+          stopCapsule();
+        }
+        syncOverlaySuppression();
+        return getCapsuleState();
+      });
+      R.handle("liner-capsule:open-settings", function () {
+        return { ok: openCapsuleSettings() };
+      });
     }
-    setInterval(disableLinerOverlay, 1500);
-    disableLinerOverlay();
+
+    var overlayTimer = setInterval(syncOverlaySuppression, 1500);
 
     function authorized(req) {
       var h = req.headers || {};
@@ -51,7 +256,6 @@ import __linerBridgeCrypto from "node:crypto";
       res.end(JSON.stringify(obj));
     }
 
-    // 主窗口渲染层（上报 state 的 webContents），退回 main.js 的 $（主 BrowserWindow）
     function mainContents() {
       try {
         if (latestSender && !latestSender.isDestroyed()) return latestSender;
@@ -62,7 +266,6 @@ import __linerBridgeCrypto from "node:crypto";
       return null;
     }
 
-    // 与 Liner 主窗口 onOverlayAction 支持的动作保持一致
     var CONTROL_TYPES = { togglePlay: 1, play: 1, pause: 1, next: 1, prev: 1, seek: 1, seekBy: 1, setVolume: 1, volumeUp: 1, volumeDown: 1, toggleMute: 1 };
     function buildAction(body) {
       if (!body || typeof body !== "object") return null;
@@ -129,10 +332,20 @@ import __linerBridgeCrypto from "node:crypto";
       }
       if (req.method !== "GET") { send(res, 405, { ok: false, error: "method not allowed" }); return; }
       if (!authorized(req)) { send(res, 401, { ok: false, error: "unauthorized" }); return; }
-      if (url === "/state") { send(res, 200, { ok: true, state: latest }); return; }
-      if (url === "/health") { send(res, 200, { ok: true, port: server.address() && server.address().port, hasState: !!latest, control: true }); return; }
+      if (url === "/state") {
+        lastStatePollAt = Date.now();
+        flushPendingOpenSettings();
+        syncOverlaySuppression();
+        send(res, 200, { ok: true, state: latest });
+        return;
+      }
+      if (url === "/health") {
+        send(res, 200, { ok: true, port: server.address() && server.address().port, hasState: !!latest, control: true, embeddedCapsule: getCapsuleState() });
+        return;
+      }
       send(res, 404, { ok: false, error: "not found" });
     });
+
     var idx = 0;
     function tryListen() {
       if (idx >= PORTS.length) { console.error("[liner-bridge] no free port in range 23331-23335"); return; }
@@ -142,20 +355,30 @@ import __linerBridgeCrypto from "node:crypto";
         console.error("[liner-bridge] server error:", err && err.message);
       });
       server.listen(port, "127.0.0.1", function () {
-        var chosen = server.address().port;
+        chosenPort = server.address().port;
         try {
-          tokenFile = K.join(I.getPath("userData"), "liner-bridge.json");
-          U.writeFileSync(tokenFile, JSON.stringify({ port: chosen, token: token, pid: process.pid, updatedAt: new Date().toISOString() }, null, 2), "utf8");
+          tokenFile = K.join(userDataDir, "liner-bridge.json");
+          U.writeFileSync(tokenFile, JSON.stringify({ port: chosenPort, token: token, pid: process.pid, updatedAt: new Date().toISOString() }, null, 2), "utf8");
         } catch (e) { console.error("[liner-bridge] write token file failed:", e && e.message); }
-        console.log("[liner-bridge] listening on 127.0.0.1:" + chosen + " (token file: " + tokenFile + ")");
+        console.log("[liner-bridge] listening on 127.0.0.1:" + chosenPort + " (token file: " + tokenFile + ")");
+        if (capsuleEnabled && isCapsuleInstalled()) startCapsule();
       });
     }
     tryListen();
-    I.on("will-quit", function () {
+
+    function cleanup() {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      quitting = true;
+      try { clearInterval(overlayTimer); } catch (e) {}
+      try { stopCapsule(); } catch (e) {}
       try { server.close(); } catch (e) {}
       try { if (tokenFile) U.unlinkSync(tokenFile); } catch (e) {}
-    });
+    }
+    I.on("before-quit", cleanup);
+    I.on("will-quit", cleanup);
   } catch (err) {
     console.error("[liner-bridge] init failed:", err && err.message);
   }
 })();
+// === LINER_BRIDGE_MAIN_END ===

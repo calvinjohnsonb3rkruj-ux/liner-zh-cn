@@ -1,19 +1,16 @@
-// Liner 本地桥接注入脚本（为 Melos 提供状态接口 + 播控转发 + 关闭原悬浮窗，127.0.0.1 + 随机 token）
+// Liner 本地桥接 + 内置任务栏胶囊注入脚本（v2，支持从 v1 平滑升级）
 // 用法：node bridge_inject.js <解包后的 app 目录>
 //   例：node bridge_inject.js ./app_extracted
 //
-// 前置：解包当前 app.asar（通常是已含汉化 + 歌词增强 + 歌单导入的版本）：
-//   npx @electron/asar extract "C:\Program Files\liner\resources\app.asar" ./app_extracted
-//
 // 本脚本会：
-//   1. preload.cjs：暴露 linerBridgeUpdate（渲染层 → 主进程上报状态）
-//   2. 渲染层 player bundle：订阅播放/歌词 store，把曲目、进度、逐字歌词推给主进程
-//   3. main.js：监听 liner-bridge:state，启动 127.0.0.1 本地 HTTP 接口：
-//      - GET  /health   （需 token）返回端口与是否已有状态
-//      - GET  /state    （需 token）返回当前曲目、播放状态、进度、歌词（含逐字时间轴）
-//      - POST /control  （需 token）转发播控动作（togglePlay/play/pause/next/prev/seek/...）到主窗口
-//      - 随机 token 写入 userData/liner-bridge.json，随进程启动重新生成
-//      - 仅监听 127.0.0.1；并关闭 Liner 原桌面悬浮窗（由 Melos 任务栏胶囊取代）
+//   1. preload.cjs：暴露 linerBridgeUpdate + linerCapsuleGetState / SetEnabled / OpenSettings
+//   2. 渲染层 player bundle：
+//      - 订阅播放/歌词 store，带进度跳转实时检测，推送曲目、进度与逐字歌词给主进程
+//      - 在 Liner「设置 → 悬浮窗」顶部注入原生风格的「任务栏胶囊」总开关与外观设置按钮
+//   3. main.js：
+//      - 启动 127.0.0.1:23331-23335 随机 token 本地桥接服务（/health、/state、/control）
+//      - 自动拉起/关闭内置伴生胶囊（resources/capsule/AFMediaBar.exe，隐藏独立托盘图标）
+//      - 仅在胶囊运行或外部 Melos 连接时隐藏原悬浮窗，关闭胶囊后自动恢复原悬浮窗
 
 const fs = require('fs');
 const path = require('path');
@@ -37,19 +34,42 @@ function replaceOnce(s, oldStr, newStr, label) {
   return s.slice(0, first) + newStr + s.slice(first + oldStr.length);
 }
 
-// ---------- 1) preload ----------
+function stripMarkedBlock(content, startMarker, endMarker) {
+  const s = content.indexOf(startMarker);
+  if (s < 0) return content;
+  const e = content.indexOf(endMarker, s);
+  if (e < 0) {
+    console.error('!! 找到起始标记但未找到结束标记:', startMarker);
+    process.exit(1);
+  }
+  return (content.slice(0, s).replace(/\s+$/, '') + '\n' + content.slice(e + endMarker.length).replace(/^\s+/, '')).trimEnd();
+}
+
+// ---------- 1) preload.cjs ----------
 let pre = fs.readFileSync(preloadPath, 'utf8');
-if (pre.includes('linerBridgeUpdate')) {
-  console.log('[跳过] preload 已包含 linerBridgeUpdate');
-} else {
-  pre = replaceOnce(
-    pre,
-    'overlayUpdateState:t=>{e.ipcRenderer.send(`overlay:update-state`,t)}',
-    'overlayUpdateState:t=>{e.ipcRenderer.send(`overlay:update-state`,t)},linerBridgeUpdate:t=>{e.ipcRenderer.send(`liner-bridge:state`,t)}',
-    'preload 增加 linerBridgeUpdate'
-  );
+const PRELOAD_V2_APIS =
+  'overlayUpdateState:t=>{e.ipcRenderer.send(`overlay:update-state`,t)},' +
+  'linerBridgeUpdate:t=>{e.ipcRenderer.send(`liner-bridge:state`,t)},' +
+  'linerCapsuleGetState:()=>e.ipcRenderer.invoke(`liner-capsule:get-state`),' +
+  'linerCapsuleSetEnabled:t=>e.ipcRenderer.invoke(`liner-capsule:set-enabled`,!!t),' +
+  'linerCapsuleOpenSettings:()=>e.ipcRenderer.invoke(`liner-capsule:open-settings`)';
+
+const PRELOAD_V1_ANCHOR =
+  'overlayUpdateState:t=>{e.ipcRenderer.send(`overlay:update-state`,t)},' +
+  'linerBridgeUpdate:t=>{e.ipcRenderer.send(`liner-bridge:state`,t)}';
+const PRELOAD_ORIG_ANCHOR =
+  'overlayUpdateState:t=>{e.ipcRenderer.send(`overlay:update-state`,t)}';
+
+if (pre.includes('linerCapsuleGetState')) {
+  console.log('[跳过] preload 已包含 v2 胶囊 IPC 接口');
+} else if (pre.includes(PRELOAD_V1_ANCHOR)) {
+  pre = replaceOnce(pre, PRELOAD_V1_ANCHOR, PRELOAD_V2_APIS, 'preload 从 v1 升级到 v2');
   fs.writeFileSync(preloadPath, pre, 'utf8');
-  console.log('[OK] preload 已暴露 linerBridgeUpdate');
+  console.log('[OK] preload 已从 v1 升级为 v2（含胶囊开关与设置接口）');
+} else {
+  pre = replaceOnce(pre, PRELOAD_ORIG_ANCHOR, PRELOAD_V2_APIS, 'preload 增加桥接与胶囊接口');
+  fs.writeFileSync(preloadPath, pre, 'utf8');
+  console.log('[OK] preload 已暴露桥接与胶囊控制接口');
 }
 
 // ---------- 2) 渲染层 player bundle ----------
@@ -64,27 +84,62 @@ if (!playerName) {
 }
 const playerPath = path.join(assetsDir, playerName);
 let player = fs.readFileSync(playerPath, 'utf8');
-if (player.includes('__linerBridgeV1')) {
-  console.log('[跳过] player bundle 已包含状态上报代码');
+const origPlayerLen = player.length;
+
+// 2a) 在 OverlayTab 顶部注入「任务栏胶囊」设置卡片
+const OVERLAY_TAB_ANCHOR =
+  '(0,Z.jsxs)(`div`,{className:`flex flex-col gap-[28px]`,children:[(0,Z.jsxs)(qP,{children:[(0,Z.jsx)(KP,{title:t(`settings.overlay.enabled.title`)';
+const OVERLAY_TAB_UI_MARKER = '/*__LINER_CAPSULE_UI_V2__*/';
+if (player.includes(OVERLAY_TAB_UI_MARKER)) {
+  console.log('[跳过] OverlayTab 已注入任务栏胶囊设置项');
 } else {
-  const rendererSrc = fs.readFileSync(rendererSrcPath, 'utf8');
-  const origLen = player.length;
-  player = player + '\n' + rendererSrc + '\n';
-  fs.writeFileSync(playerPath, player, 'utf8');
-  console.log('[OK] player bundle 已注入状态上报:', playerName, '(+' + (player.length - origLen) + ' 字符)');
+  const replacement =
+    '(0,Z.jsxs)(`div`,{className:`flex flex-col gap-[28px]`,children:[' +
+    OVERLAY_TAB_UI_MARKER + '(0,Z.jsx)(__LinerCapsuleSection,{searchQuery:e}),' +
+    '(0,Z.jsxs)(qP,{children:[(0,Z.jsx)(KP,{title:t(`settings.overlay.enabled.title`)';
+  player = replaceOnce(player, OVERLAY_TAB_ANCHOR, replacement, 'OverlayTab 注入任务栏胶囊设置区');
+  console.log('[OK] OverlayTab 已注入任务栏胶囊开关与设置入口');
 }
+
+// 2b) 注入/更新渲染层状态上报 + __LinerCapsuleSection 组件
+const rendererSrc = fs.readFileSync(rendererSrcPath, 'utf8').trim();
+const RENDERER_V2_START = '// === LINER_BRIDGE_RENDERER_START ===';
+const RENDERER_V2_END = '// === LINER_BRIDGE_RENDERER_END ===';
+const RENDERER_V1_MARKER = '// ===== Liner Bridge for Melos';
+
+if (player.includes(RENDERER_V2_START)) {
+  player = stripMarkedBlock(player, RENDERER_V2_START, RENDERER_V2_END) + '\n' + rendererSrc + '\n';
+  console.log('[OK] player bundle 已刷新为最新 v2 渲染层桥接:', playerName);
+} else if (player.includes(RENDERER_V1_MARKER)) {
+  const v1Idx = player.indexOf(RENDERER_V1_MARKER);
+  player = player.slice(0, v1Idx).trimEnd() + '\n' + rendererSrc + '\n';
+  console.log('[OK] player bundle 已从 v1 升级为 v2:', playerName);
+} else {
+  player = player.trimEnd() + '\n' + rendererSrc + '\n';
+  console.log('[OK] player bundle 已注入 v2 渲染层桥接:', playerName, '(+' + (player.length - origPlayerLen) + ' 字符)');
+}
+fs.writeFileSync(playerPath, player, 'utf8');
 
 // ---------- 3) main.js ----------
 let m = fs.readFileSync(mainPath, 'utf8');
-if (m.includes('__linerBridgeHttp')) {
-  console.log('[跳过] main.js 已包含本地状态接口');
+const mainSrc = fs.readFileSync(mainSrcPath, 'utf8').trim();
+const MAIN_V2_START = '// === LINER_BRIDGE_MAIN_START ===';
+const MAIN_V2_END = '// === LINER_BRIDGE_MAIN_END ===';
+const MAIN_V1_MARKER = 'import __linerBridgeHttp from "node:http";';
+
+if (m.includes(MAIN_V2_START)) {
+  m = stripMarkedBlock(m, MAIN_V2_START, MAIN_V2_END) + '\n' + mainSrc + '\n';
+  console.log('[OK] main.js 已刷新为最新 v2 本地桥接与内置胶囊管理器');
+} else if (m.includes(MAIN_V1_MARKER)) {
+  const v1Idx = m.indexOf(MAIN_V1_MARKER);
+  m = m.slice(0, v1Idx).trimEnd() + '\n' + mainSrc + '\n';
+  console.log('[OK] main.js 已从 v1 升级为 v2 本地桥接与内置胶囊管理器');
 } else {
-  const mainSrc = fs.readFileSync(mainSrcPath, 'utf8');
-  m = m + '\n' + mainSrc + '\n';
-  fs.writeFileSync(mainPath, m, 'utf8');
-  console.log('[OK] main.js 已注入本地状态接口（127.0.0.1:23331-23335，随机 token）');
+  m = m.trimEnd() + '\n' + mainSrc + '\n';
+  console.log('[OK] main.js 已注入 v2 本地桥接与内置胶囊管理器（127.0.0.1:23331-23335）');
 }
+fs.writeFileSync(mainPath, m, 'utf8');
 
 console.log('');
-console.log('下一步：重新打包 app.asar');
+console.log('下一步：重新打包 app.asar（或直接运行根目录 install-all.bat 一键完成打包与胶囊部署）');
 console.log('  npx @electron/asar pack ' + appDir + ' app.asar');

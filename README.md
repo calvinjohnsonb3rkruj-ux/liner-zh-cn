@@ -51,7 +51,7 @@
 - 🌐 **语言可切换** — 汉化后仍可在「设置 → 语言」中切回官方 11 种语言
 - 🎵 **歌词增强（可选）** — 官方没有歌词的中文歌，自动回退查询网易云音乐 / LRCLIB，沿用原有缓存与滚动同步
 - 📥 **歌单导入增强（可选）** — 粘贴网易云音乐 / QQ 音乐歌单链接即可导入，自动匹配 Liner 曲库并创建歌单
-- 🖥️ **Melos 胶囊（可选）** — 通过本地桥接接口把 Liner 的歌曲、进度与逐字歌词交给 [Melos 修改版](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner) 显示在任务栏胶囊 / 桌面卡片，并接管播控
+- 🖥️ **内置任务栏胶囊歌词（Melos 瘦身伴生版）** — 一键把 [melos-liner](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner) 内置进 Liner，打开 Liner 自动显示任务栏逐字歌词胶囊 / 桌面黑胶卡片、关闭 Liner 自动退出、隐藏独立托盘图标，可在 Liner「设置 → 悬浮窗」直接开关与打开胶囊外观设置
 - 🛡️ **失效可感知** — Liner 更新导致锚点变化时，脚本会明确报错，而不是静默产出坏包
 
 ## 工作原理
@@ -73,6 +73,27 @@ Liner 的界面文案被打包在 `app.asar` 内的一个 JS bundle 中，已支
 
 ## 快速开始
 
+### 一键全家桶安装（推荐：汉化 + 歌词增强 + 歌单导入 + 内置任务栏胶囊）
+
+只需 **双击一个脚本**，无需手动解包、无需安装 .NET SDK、无需单独启动 Melos：
+
+1. 安装 [Liner](https://github.com/tryliner/desktop/releases) 与 [Node.js 18+](https://nodejs.org/)（脚本检测到缺少 Node.js 时也会引导通过 `winget` 自动安装）。
+2. 下载本仓库后，直接双击根目录的 <kbd>install-all.bat</kbd> 并允许管理员权限（UAC）。
+3. 脚本会自动：
+   - 首次备份原始 `app.asar` 到 `backup/app.asar.orig`（Liner 升级后会自动刷新备份）；
+   - 解包并按顺序打入 **简体中文汉化 + 歌词增强 + 歌单导入 + 内置胶囊桥接（含设置开关 UI）**，重新打包写回；
+   - 自动从 [melos-liner Releases](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner/releases/latest) 下载瘦身伴生包 `Melos-Liner-Capsule-win-x64.zip`、校验 `SHA256SUMS.txt`，部署到 `C:\Program Files\liner\resources\capsule\`；
+   - 自动重启 Liner：任务栏胶囊随 Liner 自动启动与退出，不显示多余托盘图标，可在 Liner「设置 → 悬浮窗」顶部随时开关或打开胶囊外观设置。
+
+> [!TIP]
+> **离线 / 代理 / 自定义参数**：
+> - 如果访问 GitHub 较慢，可先手动下载 `Melos-Liner-Capsule-win-x64.zip`（及可选的 `SHA256SUMS.txt`）放到 `install-all.bat` 同目录，脚本会自动识别离线包免下载；或命令行指定镜像前缀：
+>   ```powershell
+>   powershell -ExecutionPolicy Bypass -File .\install-all.ps1 -DownloadProxy "https://你的加速前缀"
+>   ```
+> - 可按需跳过任意模块：`-SkipZh`、`-SkipLyrics`、`-SkipPlaylist`、`-SkipCapsule`，或用 `-LinerDir "D:\你的路径\liner"` 指定自定义安装路径。
+> - **一键完整还原**：双击根目录 <kbd>restore-all.bat</kbd>，会自动还原原始 `app.asar` 并清除 `resources\capsule\`。
+
 ### 环境要求
 
 | 依赖 | 要求 |
@@ -82,7 +103,7 @@ Liner 的界面文案被打包在 `app.asar` 内的一个 JS bundle 中，已支
 | Node.js | v18 及以上（运行注入脚本与 `asar` 工具） |
 | 权限 | 管理员权限（写入 `Program Files` 需 UAC 授权） |
 
-### 三步生成汉化包
+### 手动分步生成汉化包（仅需汉化或自定义叠加）
 
 **① 解包 `app.asar`**
 
@@ -173,17 +194,18 @@ npx @electron/asar pack ./app_extracted app.asar
 
 ## Melos 胶囊（可选）
 
-`bridge/` 让 **[Melos 修改版](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)**（基于 [Yourkaikai/Melos](https://github.com/Yourkaikai/Melos) 的 fork）直接读取 Liner 的歌曲、进度和 **Liner 自己的歌词（含逐字时间轴）**，在任务栏胶囊 / 桌面卡片里显示，并支持暂停 / 播放、上一首 / 下一首和拖动进度。桥接同时会**关闭 Liner 自带的桌面悬浮窗**，由 Melos 胶囊取代，避免两个悬浮条同时出现。
+`bridge/` 让 **[Melos 修改版](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)**（基于 [Yourkaikai/Melos](https://github.com/Yourkaikai/Melos) 的 fork）以**伴生内置方式**集成到 Liner 中，直接读取 Liner 的歌曲、进度（含拖动即时同步）和 **Liner 自己的歌词（含逐字时间轴）**，在任务栏胶囊 / 桌面卡片里显示并接管播控。
 
 **效果**
 
-- Liner 的播放状态、进度、倍速、曲名 / 歌手 / 专辑、封面和歌词实时同步到 Melos 任务栏胶囊；歌词有逐字时间轴时按逐字擦亮，Liner 没有歌词时由 Melos 回退在线取词
-- 胶囊上的播放 / 暂停、上一首 / 下一首、拖动进度会转发回 Liner；把胶囊拖出任务栏变成桌面卡片时，任务栏原胶囊自动隐藏，拖回或关闭后恢复
-- 本地接口只监听 `127.0.0.1`（端口 `23331–23335`，被占用时顺延），每次启动生成随机 token 写入 `%APPDATA%\@liner\client\liner-bridge.json`，只接受带 token 的请求；`GET /health`、`GET /state` 只读，`POST /control` 转发播控
+- **一键内置体验**：配合根目录 `install-all.bat` 部署到 `resources/capsule/` 后，打开 Liner 自动拉起瘦身版任务栏胶囊（移除约 56 MB 专注模式背景视频、隐藏独立托盘图标、隔离配置目录、只连接 Liner 来源），关闭 Liner 时胶囊自动退出
+- **原生设置集成**：在 Liner「设置 → 悬浮窗」顶部新增「任务栏胶囊」卡片，可一键开关胶囊或打开胶囊外观/歌词设置；**仅在胶囊运行时隐藏 Liner 原版悬浮窗**，关闭胶囊后自动恢复原版悬浮窗，随时切回
+- **全功能同步与多屏互斥**：播放状态、进度、拖动跳进、倍速、曲名 / 歌手 / 专辑、封面与逐字歌词实时同步；把胶囊拖出任务栏变成桌面卡片时，所有屏幕上的任务栏原胶囊自动隐藏，拖回或关闭后恢复
+- **本地回环安全边界**：接口只监听 `127.0.0.1`（端口 `23331–23335`，被占用时顺延），每次启动生成随机 token 写入 `%APPDATA%\@liner\client\liner-bridge.json`，只接受带 token 的请求；`GET /health`、`GET /state` 只读，`POST /control` 转发播控
 - 测试版本：**Liner 2.2.0（Windows）**；Liner 更新后若 bundle 锚点变化，`bridge_inject.js` 会明确报错
 
 > [!IMPORTANT]
-> Melos 需要配合本仓库的 fork 版本才能识别 Liner 来源（上游原版 Melos 没有 Liner 适配）。仓库：**[melos-liner](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)**。只装 Liner 桥接而不换 Melos，接口会在后台运行但不会显示到胶囊。
+> 推荐使用根目录 <kbd>install-all.bat</kbd> 一键完成全部补丁注入与瘦身胶囊部署。若只想手动叠加或配合外部独立编译的 **[melos-liner](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)** 使用，可继续按下方手动顺序操作；旧版 v1 桥接用户也可直接运行新版 `bridge_inject.js` 或 `install-all.bat` 平滑升级到 v2。
 
 ### 完整安装顺序
 
@@ -218,17 +240,16 @@ npx @electron/asar pack ./app_extracted app.asar
 
 ### 原悬浮窗会被关闭，怎么恢复？
 
-桥接运行时会强制关闭 Liner 自带的桌面悬浮窗（`enabled=false`、`autoShowOnMinimize=false`，已显示的立即收起；即使之后在 Liner「设置 → 悬浮窗」里重新打开，也会在约 1.5 秒内再次关闭），由 Melos 任务栏胶囊取代。
+胶囊运行期间会自动隐藏 Liner 自带的桌面悬浮窗；想临时切回原悬浮窗时，直接打开 Liner「设置 → 悬浮窗」，关闭顶部的 **任务栏胶囊歌词（内置 Melos）** 开关即可立即恢复下方原版悬浮窗，无需卸载。
 
-想恢复原悬浮窗：
-
-1. 还原到桥接前的 `app.asar`：运行 <kbd>bridge/restore.bat</kbd>（还原 `bridge/app.asar.backup`，即首次运行 `bridge/install.bat` 时自动备份的桥接前版本；之后再次安装不会覆盖这份备份）。如果备份已丢失，按上面 ①②③④ 重新打包（跳过 ⑤）再安装即可；如果当初是用 `lyrics/install.bat` 或 `playlist/install.bat` 安装的，则运行对应目录的 `restore.bat`。
-2. 重启 Liner，在「设置 → 悬浮窗」里重新打开悬浮窗。
+如果想彻底还原到官方原版 Liner（移除全部补丁与 `resources/capsule/`），双击根目录 <kbd>restore-all.bat</kbd> 即可；若当初是用子目录手动 `install.bat` 安装的，则运行对应目录的 `restore.bat`。
 
 ## 文件说明
 
 | 文件 | 说明 |
 | --- | --- |
+| `install-all.bat` / `install-all.ps1` | **推荐入口**：一键自动备份、注入全部 4 项补丁、下载并校验部署瘦身伴生胶囊 |
+| `restore-all.bat` / `restore-all.ps1` | 一键完整还原原始 `app.asar` 并移除 `resources/capsule/` |
 | `zh_flat.json` | 完整简体中文翻译数据（1708 条），覆盖界面全部文案 |
 | `inject.js` | 汉化注入脚本，自动定位翻译数据所在的 bundle 并注入中文 |
 | `install.bat` | 一键安装脚本（需管理员权限，用于替换 `app.asar`） |
