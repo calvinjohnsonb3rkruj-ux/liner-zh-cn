@@ -8,6 +8,13 @@ import __linerBridgeCp from "node:child_process";
 // 内置胶囊：当 resources/capsule/AFMediaBar.exe 存在且开启时，随 Liner 自动拉起/退出，并仅在胶囊活跃时隐藏原悬浮窗
 (function () {
   try {
+    // 仅主实例启动本地桥接与伴生胶囊：用户再次点击桌面图标唤起 Liner 时，次实例拿不到单实例锁会立刻退出，
+    // 绝不能启动监听或覆写 liner-bridge.json，否则会把正在运行的主实例桥接文件破坏导致胶囊断连。
+    if (typeof I !== "undefined" && I && typeof I.hasSingleInstanceLock === "function" && !I.hasSingleInstanceLock()) {
+      console.log("[liner-bridge] secondary Liner instance; skipping bridge & capsule init");
+      return;
+    }
+
     var PORTS = [23331, 23332, 23333, 23334, 23335];
     var MAX_BODY = 8192;
     var EXTERNAL_POLL_GRACE_MS = 5000;
@@ -373,7 +380,13 @@ import __linerBridgeCp from "node:child_process";
       try { clearInterval(overlayTimer); } catch (e) {}
       try { stopCapsule(); } catch (e) {}
       try { server.close(); } catch (e) {}
-      try { if (tokenFile) U.unlinkSync(tokenFile); } catch (e) {}
+      try {
+        if (tokenFile && U.existsSync(tokenFile)) {
+          var cur = null;
+          try { cur = JSON.parse(U.readFileSync(tokenFile, "utf8")); } catch (e) {}
+          if (!cur || !cur.pid || cur.pid === process.pid) U.unlinkSync(tokenFile);
+        }
+      } catch (e) {}
     }
     I.on("before-quit", cleanup);
     I.on("will-quit", cleanup);
