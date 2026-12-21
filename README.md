@@ -32,6 +32,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#歌词增强可选">歌词增强</a> ·
   <a href="#歌单导入增强可选">歌单导入</a> ·
+  <a href="#melos-胶囊可选">Melos 胶囊</a> ·
   <a href="#文件说明">文件说明</a> ·
   <a href="#注意事项">注意事项</a> ·
   <a href="#常见问题">常见问题</a> ·
@@ -50,6 +51,7 @@
 - 🌐 **语言可切换** — 汉化后仍可在「设置 → 语言」中切回官方 11 种语言
 - 🎵 **歌词增强（可选）** — 官方没有歌词的中文歌，自动回退查询网易云音乐 / LRCLIB，沿用原有缓存与滚动同步
 - 📥 **歌单导入增强（可选）** — 粘贴网易云音乐 / QQ 音乐歌单链接即可导入，自动匹配 Liner 曲库并创建歌单
+- 🖥️ **Melos 胶囊（可选）** — 通过本地桥接接口把 Liner 的歌曲、进度与逐字歌词交给 [Melos 修改版](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner) 显示在任务栏胶囊 / 桌面卡片，并接管播控
 - 🛡️ **失效可感知** — Liner 更新导致锚点变化时，脚本会明确报错，而不是静默产出坏包
 
 ## 工作原理
@@ -169,6 +171,60 @@ npx @electron/asar pack ./app_extracted app.asar
 > 歌单导入补丁会修改渲染层的导入管线（`dist/assets/ui-*.js` 中的 `Rq` / `Nq` / `fY`）、主进程 CORS 白名单与请求头（`c.y.qq.com` 需要注入 `Referer: https://y.qq.com/`），并更新「导入歌单」说明文案；需要能访问 `music.163.com` 和 `c.y.qq.com`。
 > 短链接（如 `163cn.tv`）暂不支持，请使用歌单页面链接。
 
+## Melos 胶囊（可选）
+
+`bridge/` 让 **[Melos 修改版](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)**（基于 [Yourkaikai/Melos](https://github.com/Yourkaikai/Melos) 的 fork）直接读取 Liner 的歌曲、进度和 **Liner 自己的歌词（含逐字时间轴）**，在任务栏胶囊 / 桌面卡片里显示，并支持暂停 / 播放、上一首 / 下一首和拖动进度。桥接同时会**关闭 Liner 自带的桌面悬浮窗**，由 Melos 胶囊取代，避免两个悬浮条同时出现。
+
+**效果**
+
+- Liner 的播放状态、进度、倍速、曲名 / 歌手 / 专辑、封面和歌词实时同步到 Melos 任务栏胶囊；歌词有逐字时间轴时按逐字擦亮，Liner 没有歌词时由 Melos 回退在线取词
+- 胶囊上的播放 / 暂停、上一首 / 下一首、拖动进度会转发回 Liner；把胶囊拖出任务栏变成桌面卡片时，任务栏原胶囊自动隐藏，拖回或关闭后恢复
+- 本地接口只监听 `127.0.0.1`（端口 `23331–23335`，被占用时顺延），每次启动生成随机 token 写入 `%APPDATA%\@liner\client\liner-bridge.json`，只接受带 token 的请求；`GET /health`、`GET /state` 只读，`POST /control` 转发播控
+- 测试版本：**Liner 2.2.0（Windows）**；Liner 更新后若 bundle 锚点变化，`bridge_inject.js` 会明确报错
+
+> [!IMPORTANT]
+> Melos 需要配合本仓库的 fork 版本才能识别 Liner 来源（上游原版 Melos 没有 Liner 适配）。仓库：**[melos-liner](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)**。只装 Liner 桥接而不换 Melos，接口会在后台运行但不会显示到胶囊。
+
+### 完整安装顺序
+
+汉化 → 歌词增强 → 歌单导入 → 桥接注入 → 安装 → 装 Melos 版。所有注入都在同一个解包目录里按顺序做完，最后只打包、安装一次：
+
+```powershell
+# ① 解包当前 app.asar（建议从官方原版解包；已装过旧补丁的话先还原或直接解包当前版本）
+npx @electron/asar extract "C:\Program Files\liner\resources\app.asar" ./app_extracted
+
+# ② 汉化
+node inject.js ./app_extracted
+
+# ③ 歌词增强（网易云音乐 + LRCLIB 回退）
+node lyrics/lyrics_inject.js ./app_extracted
+
+# ④ 歌单导入增强（网易云音乐 / QQ 音乐）
+node playlist/playlist_inject.js ./app_extracted
+
+# ⑤ 桥接注入（本地状态接口 + 播控转发 + 关闭原悬浮窗）
+node bridge/bridge_inject.js ./app_extracted
+
+# ⑥ 重新打包
+npx @electron/asar pack ./app_extracted app.asar
+```
+
+然后把打包好的 `app.asar` 放到 `bridge/` 目录，双击 <kbd>bridge/install.bat</kbd> 安装（首次运行会自动把当前安装的 `app.asar`——即桥接注入前的版本——备份为 `bridge/app.asar.backup`），完全退出并重启 Liner。再从 [melos-liner](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner) 源码构建并运行 Melos，播放一首歌即可在任务栏胶囊看到 Liner 的曲目与歌词。
+
+> [!NOTE]
+> 四个补丁的注入脚本都可以重复执行（已注入会显示 `[跳过]`）。只装桥接也可以单独工作，但推荐按上面顺序一次性打好。
+>
+> 备份规则：根目录 / `lyrics/` / `playlist/` / `bridge/` 的 `install.bat` 都用**自己所在目录**的 `app.asar.backup`，且只在备份不存在时创建一次，之后不会被任何补丁的安装覆盖。所以带桥接的包请用 `bridge/install.bat` 安装、用 `bridge/restore.bat` 还原；若当初是用 `lyrics/install.bat` 或 `playlist/install.bat` 安装的，则用对应目录的 `restore.bat`（备份在那个目录里）。如果把多个补丁的 `install.bat` 放在同一个文件夹共用一份 `app.asar.backup`，这份备份是**第一次安装补丁前**的版本（通常为原版或汉化版），同样不含桥接，但还原时会把之后叠加的其他补丁一并回退。
+
+### 原悬浮窗会被关闭，怎么恢复？
+
+桥接运行时会强制关闭 Liner 自带的桌面悬浮窗（`enabled=false`、`autoShowOnMinimize=false`，已显示的立即收起；即使之后在 Liner「设置 → 悬浮窗」里重新打开，也会在约 1.5 秒内再次关闭），由 Melos 任务栏胶囊取代。
+
+想恢复原悬浮窗：
+
+1. 还原到桥接前的 `app.asar`：运行 <kbd>bridge/restore.bat</kbd>（还原 `bridge/app.asar.backup`，即首次运行 `bridge/install.bat` 时自动备份的桥接前版本；之后再次安装不会覆盖这份备份）。如果备份已丢失，按上面 ①②③④ 重新打包（跳过 ⑤）再安装即可；如果当初是用 `lyrics/install.bat` 或 `playlist/install.bat` 安装的，则运行对应目录的 `restore.bat`。
+2. 重启 Liner，在「设置 → 悬浮窗」里重新打开悬浮窗。
+
 ## 文件说明
 
 | 文件 | 说明 |
@@ -185,12 +241,17 @@ npx @electron/asar pack ./app_extracted app.asar
 | `playlist/playlist_import_src.js` | 网易云 / QQ 音乐歌单解析实现（会被注入到渲染层 bundle） |
 | `playlist/install.bat` | 含歌单导入的 `app.asar` 安装脚本 |
 | `playlist/restore.bat` | 含歌单导入的 `app.asar` 还原脚本 |
+| `bridge/bridge_inject.js` | 桥接注入脚本：为 Melos 提供本地状态接口（127.0.0.1 + 随机 token）与播控转发，并关闭 Liner 原悬浮窗 |
+| `bridge/liner_bridge_main_src.js` | 主进程桥接源码：本地 HTTP 接口（`/health`、`/state`、`/control`）与悬浮窗关闭逻辑 |
+| `bridge/liner_bridge_renderer_src.js` | 渲染层状态上报源码：把播放状态、进度与歌词推送给主进程 |
+| `bridge/install.bat` | 含桥接的 `app.asar` 安装脚本 |
+| `bridge/restore.bat` | 含桥接的 `app.asar` 还原脚本 |
 | `assets/` | README 用的横幅与流程图（自适应深 / 浅色） |
 
 ## 注意事项
 
 > [!WARNING]
-> 汉化注入依赖 Liner 构建产物中的特定字符串锚点。**若 Liner 更新后 bundle 结构发生变化，`inject.js` 可能失效**，此时脚本会给出明确报错并提示需要更新锚点。
+> 注入依赖 Liner 构建产物中的特定字符串锚点。**若 Liner 更新后 bundle 结构发生变化，`inject.js`（以及 `lyrics/`、`playlist/`、`bridge/` 的注入脚本）可能失效**，此时脚本会给出明确报错并提示需要更新锚点。
 
 > [!NOTE]
 > 建议在替换前手动备份原始 `C:\Program Files\liner\resources\app.asar`；`restore.bat` 也依赖这份备份。
@@ -260,6 +321,16 @@ Liner 更新会覆盖 `app.asar`，需要重新执行「三步生成汉化包」
 </details>
 
 <details>
+<summary><strong>Melos 胶囊不显示 Liner 的歌曲 / 歌词，或点了没反应？</strong></summary>
+
+- 确认 Melos 用的是 [本仓库配套的 fork 版本](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner)，上游原版没有 Liner 来源适配
+- 确认按「完整安装顺序」打过桥接补丁（`node bridge/bridge_inject.js ./app_extracted`）并重启了 Liner；重启后 `%APPDATA%\@liner\client\liner-bridge.json` 应存在
+- 确认 Liner 主窗口已登录且正在播放歌曲；桥接的歌词与播控依赖主窗口渲染层
+- 若 Liner 版本不是 2.2.0，bundle 锚点可能变化，注入脚本会报「未找到锚点」
+
+</details>
+
+<details>
 <summary><strong>支持 macOS / Linux 吗？</strong></summary>
 
 `inject.js` 与翻译数据是跨平台的，但 `install.bat` / `restore.bat` 为 Windows 编写。macOS / Linux 用户可自行解包、注入、打包后替换对应路径下的 `app.asar`。
@@ -279,6 +350,7 @@ Liner 更新会覆盖 `app.asar`，需要重新执行「三步生成汉化包」
 ## 致谢
 
 - [Liner](https://github.com/tryliner/desktop) — 优秀的开源桌面音乐播放器
+- [Melos](https://github.com/Yourkaikai/Melos) — 开源任务栏音乐胶囊（本仓库配套的 [melos-liner](https://github.com/calvinjohnsonb3rkruj-ux/melos-liner) fork 的上游）
 - [@electron/asar](https://github.com/electron/asar) — 解包与打包工具
 
 ---

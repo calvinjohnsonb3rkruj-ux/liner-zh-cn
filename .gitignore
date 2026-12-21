@@ -11,9 +11,21 @@ node_modules/
 cache/
 dist/
 build/
+
+# 解包目录与 asar 包体（由用户本地生成，不进仓库）
 app_extracted/
+app_patched.asar
 *.asar
 app.asar.backup
+*.backup
+
+# 本地开发 / 探测脚本与验证产物
+probe_*.js
+scan_*.js
+bridge-state.json
+elevated_result.log
+*_orig_backup/
+verify_extract/
 
 # 日志
 *.log
