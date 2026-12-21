@@ -1,35 +1,35 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-label="汉化流程：解包、注入中文、重新打包、替换生效">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" role="img" aria-label="一键安装流程：自动备份、四合一注入、部署瘦身胶囊、重启即用">
   <g transform="translate(50 40)">
     <rect width="250" height="160" rx="14" fill="#1C1A17" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="52" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700" fill="#E4573F">01</text>
-    <line x1="24" y1="70" x2="226" y2="70" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="104" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="19" font-weight="600" fill="#F5F0E8">解包</text>
-    <text x="24" y="132" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" fill="#8C857B">asar extract</text>
+    <text x="24" y="50" font-family="Georgia, 'Times New Roman', serif" font-size="28" font-weight="700" fill="#E4573F">01</text>
+    <line x1="24" y1="68" x2="226" y2="68" stroke="#2E2A25" stroke-width="1.5"/>
+    <text x="24" y="102" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18" font-weight="600" fill="#F5F0E8">自动备份原版</text>
+    <text x="24" y="130" font-family="'SFMono-Regular', Consolas, monospace" font-size="12.5" fill="#8C857B">backup/app.asar.orig</text>
   </g>
 
   <g transform="translate(333 40)">
     <rect width="250" height="160" rx="14" fill="#1C1A17" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="52" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700" fill="#E4573F">02</text>
-    <line x1="24" y1="70" x2="226" y2="70" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="104" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="19" font-weight="600" fill="#F5F0E8">注入中文</text>
-    <text x="24" y="132" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" fill="#8C857B">node inject.js</text>
+    <text x="24" y="50" font-family="Georgia, 'Times New Roman', serif" font-size="28" font-weight="700" fill="#E4573F">02</text>
+    <line x1="24" y1="68" x2="226" y2="68" stroke="#2E2A25" stroke-width="1.5"/>
+    <text x="24" y="102" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18" font-weight="600" fill="#F5F0E8">四合一补丁注入</text>
+    <text x="24" y="130" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#8C857B">汉化 · 歌词 · 歌单 · 桥接</text>
   </g>
 
   <g transform="translate(616 40)">
     <rect width="250" height="160" rx="14" fill="#1C1A17" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="52" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700" fill="#E4573F">03</text>
-    <line x1="24" y1="70" x2="226" y2="70" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="104" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="19" font-weight="600" fill="#F5F0E8">重新打包</text>
-    <text x="24" y="132" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" fill="#8C857B">asar pack</text>
+    <text x="24" y="50" font-family="Georgia, 'Times New Roman', serif" font-size="28" font-weight="700" fill="#E4573F">03</text>
+    <line x1="24" y1="68" x2="226" y2="68" stroke="#2E2A25" stroke-width="1.5"/>
+    <text x="24" y="102" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18" font-weight="600" fill="#F5F0E8">部署瘦身胶囊</text>
+    <text x="24" y="130" font-family="'SFMono-Regular', Consolas, monospace" font-size="12.5" fill="#8C857B">SHA-256 · resources/capsule</text>
   </g>
 
   <g transform="translate(899 40)">
-    <rect width="250" height="160" rx="14" fill="#1C1A17" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="52" font-family="Georgia, 'Times New Roman', serif" font-size="30" font-weight="700" fill="#E4573F">04</text>
-    <line x1="24" y1="70" x2="226" y2="70" stroke="#2E2A25" stroke-width="1.5"/>
-    <text x="24" y="104" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="19" font-weight="600" fill="#F5F0E8">替换生效</text>
-    <text x="24" y="132" font-family="'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace" font-size="13" fill="#8C857B">install.bat</text>
+    <rect width="250" height="160" rx="14" fill="#1C1A17" stroke="#E4573F" stroke-opacity="0.55" stroke-width="1.5"/>
+    <text x="24" y="50" font-family="Georgia, 'Times New Roman', serif" font-size="28" font-weight="700" fill="#E4573F">04</text>
+    <line x1="24" y1="68" x2="226" y2="68" stroke="#2E2A25" stroke-width="1.5"/>
+    <text x="24" y="102" font-family="'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif" font-size="18" font-weight="600" fill="#F5F0E8">重启 Liner 即用</text>
+    <text x="24" y="130" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="12.5" fill="#A79F94">设置 → 悬浮窗直接开关</text>
   </g>
 
   <g fill="none" stroke="#E4573F" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
